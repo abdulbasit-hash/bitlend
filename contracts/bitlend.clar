@@ -433,3 +433,126 @@
     (ok true)
   )
 )
+
+;; ========================================
+;; PUBLIC FUNCTIONS - Loan Repayment
+;; ========================================
+
+;; Repay an active loan with interest
+(define-public (repay-loan (loan-id uint))
+  (let (
+    (loan-key { loan-id: loan-id })
+    (loan (unwrap! (map-get? loans loan-key) ERR-NOT-FOUND))
+    (borrower (get borrower loan))
+    (lender (unwrap! (get lender loan) ERR-LOAN-NOT-FUNDED))
+    (amount (get amount loan))
+    (interest-rate (get interest-rate loan))
+    (duration (get duration loan))
+    (funded-at (unwrap! (get funded-at loan) ERR-LOAN-NOT-FUNDED))
+    (current-block stacks-block-height)
+    (blocks-elapsed (- current-block funded-at))
+    (interest-amount (calculate-interest amount interest-rate blocks-elapsed duration))
+    (total-repayment (+ amount interest-amount))
+    (platform-fee-amount (/ (* total-repayment (var-get platform-fee)) u10000))
+    (lender-payment (- total-repayment platform-fee-amount))
+  )
+    ;; Validate loan state
+    (asserts! (> loan-id u0) ERR-INVALID-AMOUNT)
+    (asserts! (<= loan-id (var-get loan-counter)) ERR-NOT-FOUND)
+    (asserts! (is-eq tx-sender borrower) ERR-UNAUTHORIZED)
+    (asserts! (is-eq (get status loan) "active") ERR-LOAN-NOT-ACTIVE)
+    (asserts! (> amount u0) ERR-INVALID-AMOUNT)
+    (asserts! (> duration u0) ERR-INVALID-DURATION)
+    (asserts! (and (>= interest-rate u100) (<= interest-rate u10000)) ERR-INVALID-INTEREST)
+    (asserts! (> total-repayment u0) ERR-INVALID-AMOUNT)
+    (asserts! (> lender-payment u0) ERR-INVALID-AMOUNT)
+    (asserts! (> (get collateral-amount loan) u0) ERR-INVALID-AMOUNT)
+    
+    ;; Handle STX loan repayment
+    (if (is-eq (get loan-asset-type loan) ASSET-TYPE-STX)
+      (begin
+        (asserts! (> lender-payment u0) ERR-INVALID-AMOUNT)
+        (asserts! (>= platform-fee-amount u0) ERR-INVALID-AMOUNT)
+        (try! (stx-transfer? lender-payment tx-sender lender))
+        (if (> platform-fee-amount u0)
+          (try! (stx-transfer? platform-fee-amount tx-sender CONTRACT-OWNER))
+          true
+        )
+      )
+      ;; Token loan repayment requires trait implementation
+      true
+    )
+    
+    ;; Return collateral based on type
+    (if (is-eq (get collateral-asset-type loan) ASSET-TYPE-STX)
+      (let (
+        (collateral-amt (get collateral-amount loan))
+      )
+        (asserts! (> collateral-amt u0) ERR-INVALID-AMOUNT)
+        (try! (as-contract (stx-transfer? collateral-amt tx-sender borrower)))
+      )
+      ;; Other collateral types require trait implementation
+      true
+    )
+    
+    ;; Update loan status
+    (map-set loans
+      loan-key
+      (merge loan {
+        repaid-at: (some current-block),
+        status: "repaid"
+      })
+    )
+    
+    (update-user-stats borrower u0 u0 amount u0)
+    (ok total-repayment)
+  )
+)
+
+;; ========================================
+;; PUBLIC FUNCTIONS - Loan Liquidation
+;; ========================================
+
+;; Liquidate an overdue loan and claim collateral
+(define-public (liquidate-loan (loan-id uint))
+  (let (
+    (loan-key { loan-id: loan-id })
+    (loan (unwrap! (map-get? loans loan-key) ERR-NOT-FOUND))
+    (lender (unwrap! (get lender loan) ERR-LOAN-NOT-FUNDED))
+    (funded-at (unwrap! (get funded-at loan) ERR-LOAN-NOT-FUNDED))
+    (duration (get duration loan))
+    (current-block stacks-block-height)
+    (due-block (+ funded-at duration))
+  )
+    ;; Validate loan state and authorization
+    (asserts! (> loan-id u0) ERR-INVALID-AMOUNT)
+    (asserts! (<= loan-id (var-get loan-counter)) ERR-NOT-FOUND)
+    (asserts! (is-eq tx-sender lender) ERR-UNAUTHORIZED)
+    (asserts! (is-eq (get status loan) "active") ERR-LOAN-NOT-ACTIVE)
+    (asserts! (> duration u0) ERR-INVALID-DURATION)
+    (asserts! (> (get collateral-amount loan) u0) ERR-INVALID-AMOUNT)
+    (asserts! (>= current-block due-block) ERR-LOAN-OVERDUE)
+    
+    ;; Transfer collateral to lender
+    (if (is-eq (get collateral-asset-type loan) ASSET-TYPE-STX)
+      (let (
+        (collateral-amt (get collateral-amount loan))
+      )
+        (asserts! (> collateral-amt u0) ERR-INVALID-AMOUNT)
+        (try! (as-contract (stx-transfer? collateral-amt tx-sender lender)))
+      )
+      ;; Other collateral types require trait implementation
+      true
+    )
+    
+    ;; Update loan status
+    (map-set loans
+      loan-key
+      (merge loan {
+        status: "liquidated"
+      })
+    )
+    
+    (ok true)
+  )
+)
