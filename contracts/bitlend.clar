@@ -280,3 +280,156 @@
     )
   )
 )
+
+;; Create STX loan with NFT as collateral
+(define-public (create-stx-loan-with-nft-collateral 
+  (amount uint) 
+  (nft-contract principal) 
+  (nft-id uint) 
+  (interest-rate uint) 
+  (duration uint))
+  (begin
+    ;; Validate input parameters
+    (asserts! (> amount u0) ERR-INVALID-AMOUNT)
+    (asserts! (> nft-id u0) ERR-INVALID-AMOUNT)
+    (asserts! (and (>= interest-rate u100) (<= interest-rate u10000)) ERR-INVALID-INTEREST)
+    (asserts! (and (> duration u0) (<= duration (var-get max-loan-duration))) ERR-INVALID-DURATION)
+    (asserts! (not (is-eq nft-contract tx-sender)) ERR-INVALID-TOKEN-CONTRACT)
+    
+    (let (
+      (collection-info-result (map-get? supported-nft-collections { contract: nft-contract }))
+    )
+      (asserts! (is-some collection-info-result) ERR-UNSUPPORTED-ASSET)
+      (let (
+        (collection-info (unwrap-panic collection-info-result))
+        (floor-price (get floor-price collection-info))
+      )
+        (asserts! (get enabled collection-info) ERR-UNSUPPORTED-ASSET)
+        (asserts! (> floor-price u0) ERR-INSUFFICIENT-COLLATERAL)
+        (asserts! (>= floor-price amount) ERR-INSUFFICIENT-COLLATERAL)
+        
+        ;; Note: Actual NFT transfer requires trait implementation
+        (create-loan-internal 
+          amount 
+          ASSET-TYPE-STX 
+          none 
+          floor-price 
+          ASSET-TYPE-NFT 
+          (some nft-contract) 
+          (some nft-id) 
+          interest-rate 
+          duration
+        )
+      )
+    )
+  )
+)
+
+;; Create SIP-10 token loan with STX collateral
+(define-public (create-token-loan 
+  (token-contract principal) 
+  (amount uint) 
+  (collateral-stx uint) 
+  (interest-rate uint) 
+  (duration uint))
+  (begin
+    ;; Validate input parameters
+    (asserts! (> amount u0) ERR-INVALID-AMOUNT)
+    (asserts! (> collateral-stx u0) ERR-INVALID-AMOUNT)
+    (asserts! (and (>= interest-rate u100) (<= interest-rate u10000)) ERR-INVALID-INTEREST)
+    (asserts! (and (> duration u0) (<= duration (var-get max-loan-duration))) ERR-INVALID-DURATION)
+    (asserts! (not (is-eq token-contract tx-sender)) ERR-INVALID-TOKEN-CONTRACT)
+    
+    (let (
+      (token-info (unwrap! (map-get? supported-sip10-tokens { contract: token-contract }) ERR-UNSUPPORTED-ASSET))
+    )
+      (asserts! (get enabled token-info) ERR-UNSUPPORTED-ASSET)
+      
+      (try! (stx-transfer? collateral-stx tx-sender (as-contract tx-sender)))
+      (create-loan-internal 
+        amount 
+        ASSET-TYPE-SIP10 
+        (some token-contract) 
+        collateral-stx 
+        ASSET-TYPE-STX 
+        none 
+        none 
+        interest-rate 
+        duration
+      )
+    )
+  )
+)
+
+;; ========================================
+;; PUBLIC FUNCTIONS - Loan Funding
+;; ========================================
+
+;; Fund an STX loan as a lender
+(define-public (fund-stx-loan (loan-id uint))
+  (let (
+    (loan-key { loan-id: loan-id })
+    (loan (unwrap! (map-get? loans loan-key) ERR-NOT-FOUND))
+    (borrower (get borrower loan))
+    (amount (get amount loan))
+    (current-block stacks-block-height)
+  )
+    ;; Validate loan state
+    (asserts! (> loan-id u0) ERR-INVALID-AMOUNT)
+    (asserts! (<= loan-id (var-get loan-counter)) ERR-NOT-FOUND)
+    (asserts! (is-eq (get status loan) "pending") ERR-ALREADY-FUNDED)
+    (asserts! (not (is-eq tx-sender borrower)) ERR-UNAUTHORIZED)
+    (asserts! (is-eq (get loan-asset-type loan) ASSET-TYPE-STX) ERR-UNSUPPORTED-ASSET)
+    (asserts! (> amount u0) ERR-INVALID-AMOUNT)
+    (asserts! (> (get collateral-amount loan) u0) ERR-INVALID-AMOUNT)
+    
+    ;; Transfer loan amount to borrower
+    (try! (stx-transfer? amount tx-sender borrower))
+    
+    ;; Update loan status
+    (map-set loans
+      loan-key
+      (merge loan {
+        lender: (some tx-sender),
+        funded-at: (some current-block),
+        status: "active"
+      })
+    )
+    
+    (update-user-stats tx-sender u0 u1 u0 amount)
+    (ok true)
+  )
+)
+
+;; Fund a token loan as a lender
+(define-public (fund-token-loan (loan-id uint))
+  (let (
+    (loan-key { loan-id: loan-id })
+    (loan (unwrap! (map-get? loans loan-key) ERR-NOT-FOUND))
+    (borrower (get borrower loan))
+    (amount (get amount loan))
+    (current-block stacks-block-height)
+  )
+    ;; Validate loan state
+    (asserts! (> loan-id u0) ERR-INVALID-AMOUNT)
+    (asserts! (<= loan-id (var-get loan-counter)) ERR-NOT-FOUND)
+    (asserts! (is-eq (get status loan) "pending") ERR-ALREADY-FUNDED)
+    (asserts! (not (is-eq tx-sender borrower)) ERR-UNAUTHORIZED)
+    (asserts! (is-eq (get loan-asset-type loan) ASSET-TYPE-SIP10) ERR-UNSUPPORTED-ASSET)
+    (asserts! (> amount u0) ERR-INVALID-AMOUNT)
+    (asserts! (> (get collateral-amount loan) u0) ERR-INVALID-AMOUNT)
+    
+    ;; Note: Actual token transfer requires trait implementation
+    (map-set loans
+      loan-key
+      (merge loan {
+        lender: (some tx-sender),
+        funded-at: (some current-block),
+        status: "active"
+      })
+    )
+    
+    (update-user-stats tx-sender u0 u1 u0 u0)
+    (ok true)
+  )
+)
