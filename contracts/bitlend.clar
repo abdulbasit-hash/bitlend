@@ -687,3 +687,68 @@
     (ok true)
   )
 )
+
+;; Whitelist an NFT collection for use as collateral
+(define-public (add-supported-nft-collection (contract principal) (floor-price uint))
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT-OWNER) ERR-OWNER-ONLY)
+    (asserts! (not (is-eq contract tx-sender)) ERR-INVALID-TOKEN-CONTRACT)
+    (asserts! (> floor-price u0) ERR-INVALID-AMOUNT)
+    
+    (map-set supported-nft-collections
+      { contract: contract }
+      { enabled: true, floor-price: floor-price }
+    )
+    (ok true)
+  )
+)
+
+;; Update NFT collection floor price
+(define-public (update-nft-floor-price (contract principal) (new-floor-price uint))
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT-OWNER) ERR-OWNER-ONLY)
+    (asserts! (not (is-eq contract tx-sender)) ERR-INVALID-TOKEN-CONTRACT)
+    (asserts! (> new-floor-price u0) ERR-INVALID-AMOUNT)
+    (asserts! (is-some (map-get? supported-nft-collections { contract: contract })) ERR-NOT-FOUND)
+    
+    (map-set supported-nft-collections
+      { contract: contract }
+      { enabled: true, floor-price: new-floor-price }
+    )
+    (ok true)
+  )
+)
+
+;; Remove an NFT collection from whitelist
+(define-public (remove-supported-nft-collection (contract principal))
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT-OWNER) ERR-OWNER-ONLY)
+    (asserts! (not (is-eq contract tx-sender)) ERR-INVALID-TOKEN-CONTRACT)
+    
+    (map-set supported-nft-collections
+      { contract: contract }
+      { enabled: false, floor-price: u0 }
+    )
+    (ok true)
+  )
+)
+
+;; Update protocol platform fee
+(define-public (set-platform-fee (new-fee uint))
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT-OWNER) ERR-OWNER-ONLY)
+    (asserts! (<= new-fee u1000) ERR-INVALID-AMOUNT)
+    (var-set platform-fee new-fee)
+    (ok true)
+  )
+)
+
+;; Update minimum collateral ratio requirement
+(define-public (set-min-collateral-ratio (new-ratio uint))
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT-OWNER) ERR-OWNER-ONLY)
+    (asserts! (>= new-ratio u10000) ERR-INVALID-AMOUNT)
+    (var-set min-collateral-ratio new-ratio)
+    (ok true)
+  )
+)
