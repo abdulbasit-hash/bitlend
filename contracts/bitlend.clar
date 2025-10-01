@@ -145,3 +145,138 @@
     )
   )
 )
+
+;; Internal loan creation with comprehensive validation
+(define-private (create-loan-internal 
+  (amount uint) 
+  (loan-asset-type uint) 
+  (loan-asset-contract (optional principal))
+  (collateral-amount uint) 
+  (collateral-asset-type uint) 
+  (collateral-asset-contract (optional principal)) 
+  (collateral-nft-id (optional uint))
+  (interest-rate uint) 
+  (duration uint))
+  (let (
+    (loan-id (+ (var-get loan-counter) u1))
+    (loan-key { loan-id: loan-id })
+  )
+    ;; Validate asset types
+    (asserts! 
+      (or (is-eq loan-asset-type ASSET-TYPE-STX) (is-eq loan-asset-type ASSET-TYPE-SIP10)) 
+      ERR-UNSUPPORTED-ASSET)
+    (asserts! 
+      (or 
+        (is-eq collateral-asset-type ASSET-TYPE-STX) 
+        (is-eq collateral-asset-type ASSET-TYPE-SIP10) 
+        (is-eq collateral-asset-type ASSET-TYPE-NFT)) 
+      ERR-INVALID-COLLATERAL-TYPE)
+    
+    ;; Validate collateral amount
+    (asserts! (> collateral-amount u0) ERR-INVALID-AMOUNT)
+    
+    ;; Handle STX collateral transfer
+    (if (is-eq collateral-asset-type ASSET-TYPE-STX)
+      (try! (stx-transfer? collateral-amount tx-sender (as-contract tx-sender)))
+      true
+    )
+    
+    ;; Create loan record
+    (map-set loans
+      loan-key
+      {
+        borrower: tx-sender,
+        lender: none,
+        amount: amount,
+        loan-asset-type: loan-asset-type,
+        loan-asset-contract: loan-asset-contract,
+        collateral-amount: collateral-amount,
+        collateral-asset-type: collateral-asset-type,
+        collateral-asset-contract: collateral-asset-contract,
+        collateral-nft-id: collateral-nft-id,
+        interest-rate: interest-rate,
+        duration: duration,
+        funded-at: none,
+        repaid-at: none,
+        status: "pending"
+      }
+    )
+    
+    ;; Update user statistics
+    (update-user-stats tx-sender u1 u0 u0 u0)
+    (var-set loan-counter loan-id)
+    (ok loan-id)
+  )
+)
+
+;; ========================================
+;; PUBLIC FUNCTIONS - Loan Creation
+;; ========================================
+
+;; Create a standard STX loan with STX collateral
+(define-public (create-stx-loan 
+  (amount uint) 
+  (collateral uint) 
+  (interest-rate uint) 
+  (duration uint))
+  (begin
+    ;; Validate input parameters
+    (asserts! (> amount u0) ERR-INVALID-AMOUNT)
+    (asserts! (> collateral u0) ERR-INVALID-AMOUNT)
+    (asserts! (and (>= interest-rate u100) (<= interest-rate u10000)) ERR-INVALID-INTEREST)
+    (asserts! (and (> duration u0) (<= duration (var-get max-loan-duration))) ERR-INVALID-DURATION)
+    
+    (create-loan-internal 
+      amount 
+      ASSET-TYPE-STX 
+      none 
+      collateral 
+      ASSET-TYPE-STX 
+      none 
+      none 
+      interest-rate 
+      duration
+    )
+  )
+)
+
+;; Create STX loan with SIP-10 token as collateral
+(define-public (create-stx-loan-with-token-collateral 
+  (amount uint) 
+  (collateral-amount uint) 
+  (collateral-token-contract principal) 
+  (interest-rate uint) 
+  (duration uint))
+  (begin
+    ;; Validate input parameters
+    (asserts! (> amount u0) ERR-INVALID-AMOUNT)
+    (asserts! (> collateral-amount u0) ERR-INVALID-AMOUNT)
+    (asserts! (and (>= interest-rate u100) (<= interest-rate u10000)) ERR-INVALID-INTEREST)
+    (asserts! (and (> duration u0) (<= duration (var-get max-loan-duration))) ERR-INVALID-DURATION)
+    (asserts! (not (is-eq collateral-token-contract tx-sender)) ERR-INVALID-TOKEN-CONTRACT)
+    
+    (let (
+      (token-info-result (map-get? supported-sip10-tokens { contract: collateral-token-contract }))
+    )
+      (asserts! (is-some token-info-result) ERR-UNSUPPORTED-ASSET)
+      (let (
+        (token-info (unwrap-panic token-info-result))
+      )
+        (asserts! (get enabled token-info) ERR-UNSUPPORTED-ASSET)
+        
+        ;; Note: Actual token transfer requires trait implementation
+        (create-loan-internal 
+          amount 
+          ASSET-TYPE-STX 
+          none 
+          collateral-amount 
+          ASSET-TYPE-SIP10 
+          (some collateral-token-contract) 
+          none 
+          interest-rate 
+          duration
+        )
+      )
+    )
+  )
+)
