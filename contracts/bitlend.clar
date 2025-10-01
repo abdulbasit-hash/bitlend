@@ -556,3 +556,134 @@
     (ok true)
   )
 )
+
+;; ========================================
+;; READ-ONLY FUNCTIONS - Data Retrieval
+;; ========================================
+
+;; Retrieve loan details by ID
+(define-read-only (get-loan (loan-id uint))
+  (let (
+    (loan-key { loan-id: loan-id })
+  )
+    (asserts! (> loan-id u0) (err ERR-INVALID-AMOUNT))
+    (asserts! (<= loan-id (var-get loan-counter)) (err ERR-NOT-FOUND))
+    (ok (map-get? loans loan-key))
+  )
+)
+
+;; Retrieve user statistics and reputation
+(define-read-only (get-user-stats (user principal))
+  (default-to
+    { 
+      loans-created: u0, 
+      loans-funded: u0, 
+      total-borrowed-stx: u0, 
+      total-lent-stx: u0, 
+      reputation-score: u0 
+    }
+    (map-get? user-stats { user: user })
+  )
+)
+
+;; Calculate interest for a given loan
+(define-read-only (calculate-interest 
+  (principal-amount uint) 
+  (rate uint) 
+  (blocks-elapsed uint) 
+  (total-duration uint))
+  (begin
+    ;; Validate parameters
+    (asserts! (> principal-amount u0) u0)
+    (asserts! (and (>= rate u100) (<= rate u10000)) u0)
+    (asserts! (> total-duration u0) u0)
+    
+    (let (
+      (annual-interest (/ (* principal-amount rate) u10000))
+      (time-factor (/ (* blocks-elapsed u10000) total-duration))
+      (proportional-interest (/ (* annual-interest time-factor) u10000))
+    )
+      proportional-interest
+    )
+  )
+)
+
+;; Get protocol-wide statistics
+(define-read-only (get-platform-stats)
+  {
+    total-loans: (var-get loan-counter),
+    platform-fee: (var-get platform-fee),
+    max-duration: (var-get max-loan-duration),
+    min-collateral-ratio: (var-get min-collateral-ratio)
+  }
+)
+
+;; Check if a loan is past its due date
+(define-read-only (is-loan-overdue (loan-id uint))
+  (let (
+    (loan-key { loan-id: loan-id })
+  )
+    (if (and (> loan-id u0) (<= loan-id (var-get loan-counter)))
+      (match (map-get? loans loan-key)
+        loan
+        (match (get funded-at loan)
+          funded-block
+          (let (
+            (duration (get duration loan))
+            (due-block (+ funded-block duration))
+            (current-block stacks-block-height)
+          )
+            (and (> duration u0) (>= current-block due-block))
+          )
+          false
+        )
+        false
+      )
+      false
+    )
+  )
+)
+
+;; Get SIP-10 token information
+(define-read-only (get-supported-sip10-token (contract principal))
+  (map-get? supported-sip10-tokens { contract: contract })
+)
+
+;; Get NFT collection information
+(define-read-only (get-supported-nft-collection (contract principal))
+  (map-get? supported-nft-collections { contract: contract })
+)
+
+;; ========================================
+;; ADMIN FUNCTIONS - Protocol Management
+;; ========================================
+
+;; Whitelist a SIP-10 token for use as collateral
+(define-public (add-supported-sip10-token (contract principal) (decimals uint))
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT-OWNER) ERR-OWNER-ONLY)
+    (asserts! (not (is-eq contract tx-sender)) ERR-INVALID-TOKEN-CONTRACT)
+    (asserts! (> decimals u0) ERR-INVALID-AMOUNT)
+    (asserts! (<= decimals u18) ERR-INVALID-AMOUNT)
+    
+    (map-set supported-sip10-tokens
+      { contract: contract }
+      { enabled: true, decimals: decimals }
+    )
+    (ok true)
+  )
+)
+
+;; Remove a SIP-10 token from whitelist
+(define-public (remove-supported-sip10-token (contract principal))
+  (begin
+    (asserts! (is-eq tx-sender CONTRACT-OWNER) ERR-OWNER-ONLY)
+    (asserts! (not (is-eq contract tx-sender)) ERR-INVALID-TOKEN-CONTRACT)
+    
+    (map-set supported-sip10-tokens
+      { contract: contract }
+      { enabled: false, decimals: u0 }
+    )
+    (ok true)
+  )
+)
